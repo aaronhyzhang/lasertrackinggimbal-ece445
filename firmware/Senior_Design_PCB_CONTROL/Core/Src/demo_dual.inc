@@ -9,6 +9,9 @@ typedef struct {
     bool valid,calibrate,calibrating,zero;
     float target;
     uint32_t command_ms,revision;
+    /* Diagnostic-only motion and accepted-POSITION statistics. */
+    uint32_t rx_count,rx_ms,rx_dt_ms,rx_min_ms,rx_max_ms,accel_ms;
+    float accel_velocity,measured_accel,trajectory_accel;
 } dual_axis_t;
 static dual_axis_t dual[2];
 volatile app_status_t g_app_status;
@@ -49,6 +52,7 @@ static control_input_t dual_inputs(unsigned i) {
     in.hard_fault_reason=b.external_fault==FAULT_CONTROL_TIMING?SERVO_TIMING:SERVO_DRIVER;
     in.zero_ready=b.current_zero_ready;in.current_valid=in.current_valid && in.zero_ready;
     in.target_deg=dual[i].target;in.command_valid=dual[i].valid;in.command_ms=dual[i].command_ms;
+    in.position_sequence=dual[i].rx_count;in.position_ms=dual[i].rx_ms;
     if(in.now_ms-dual_foreground_ms>DEMO_FOREGROUND_MAX_AGE_MS) {
         in.hard_fault=true;in.hard_fault_reason=SERVO_FOREGROUND;
     }
@@ -81,7 +85,14 @@ void app_control_tick(void) {
         if(d->calibrating && in.now_ms-d->command_ms>CONTROL_COMMAND_MAX_AGE_MS)
             position_trip(&d->servo,&in,SERVO_COMMAND_TIMEOUT);
         if(g_axis_status[i].ticks && (elapsed<700 || elapsed>1500)) position_trip(&d->servo,&in,SERVO_TIMING);
+        float previous_rpm=d->servo.trajectory_rpm;
         position_tick(&d->servo,&in,action);
+        d->trajectory_accel=(d->servo.trajectory_rpm-previous_rpm)*1000.0f;
+        uint32_t accel_dt=in.now_ms-d->accel_ms;
+        if(accel_dt>=20u) {
+            d->measured_accel=d->accel_ms?(d->servo.velocity_rpm-d->accel_velocity)*1000.0f/accel_dt:0;
+            d->accel_ms=in.now_ms;d->accel_velocity=d->servo.velocity_rpm;
+        }
         if(d->calibrating && (d->servo.state==SERVO_READY || d->servo.state==SERVO_FAULT))
             d->valid=d->calibrating=false;
         if(d->servo.state==SERVO_FAULT) { board_kill();dual_stop=true;stop=true; }
@@ -112,7 +123,15 @@ bool app_position(command_source_t source,uint32_t deg) {
     bool ok=source==SOURCE_ETHERNET && CONTROL_MOTION_ENABLED && deg<=(command_axis?337000u:360000u) &&
         (d->servo.state==SERVO_READY || d->servo.state==SERVO_RUNNING || d->servo.state==SERVO_WAKE_RUN) && d->servo.zero_set && !board_stop_pressed();
     if(d->servo.state==SERVO_RUNNING && HAL_GetTick()-d->command_ms>500)ok=false;
-    if(ok) { d->target=deg/1000.0f;d->command_ms=HAL_GetTick();d->valid=true; }
+    if(ok) {
+        uint32_t now=HAL_GetTick();
+        if(d->rx_count) { d->rx_dt_ms=now-d->rx_ms;
+            if(d->rx_count==1 || d->rx_dt_ms<d->rx_min_ms)d->rx_min_ms=d->rx_dt_ms;
+            if(d->rx_dt_ms>d->rx_max_ms)d->rx_max_ms=d->rx_dt_ms;
+        }
+        ++d->rx_count;d->rx_ms=now;
+        d->target=deg/1000.0f;d->command_ms=now;d->valid=true;
+    }
     board_unlock(m);return ok;
 }
 bool app_heartbeat(command_source_t source) {
@@ -157,8 +176,11 @@ void app_config_text(char *text,size_t length) {
     uint32_t w[8]={(uint32_t)lroundf(c.velocity_kp*1000),(uint32_t)lroundf(c.velocity_ki*1000),(uint32_t)lroundf(c.position_kp*1000),
         (uint32_t)lroundf(c.max_rpm*1000),(uint32_t)lroundf(c.accel_rpm_s*1000),(uint32_t)lroundf(c.run_volts*1000),250,6000};
     uint32_t hash=2166136261u;for(unsigned i=0;i<8;i++)for(unsigned b=0;b<4;b++){hash^=(w[i]>>(b*8))&255;hash*=16777619u;}
-    snprintf(text,length,"C1 schema=1 build=dual-20261027 revision=%lu checksum=%lu axis=%u source=1 current_pi=0 velocity_kp=%lu velocity_ki=%lu position_kp=%lu max_rpm=%lu accel_rpm_s=%lu run_volts=%lu duty_span=250 voltage_limit=6000 min_mdeg=2000 max_mdeg=%u encoder_sign=%d dual=1 small_move_mdeg=%u small_accel_mrpm_s=%u",
-        (unsigned long)rev,(unsigned long)hash,command_axis,(unsigned long)w[0],(unsigned long)w[1],(unsigned long)w[2],(unsigned long)w[3],(unsigned long)w[4],(unsigned long)w[5],command_axis?337000:358000,command_axis?-1:0,command_axis?20000:0,command_axis?114066:150000);
+    snprintf(text,length,"C1 schema=1 build=dual-20261027 revision=%lu checksum=%lu axis=%u source=1 current_pi=0 velocity_kp=%lu velocity_ki=%lu position_kp=%lu max_rpm=%lu accel_rpm_s=%lu run_volts=%lu duty_span=250 voltage_limit=6000 min_mdeg=2000 max_mdeg=%u encoder_sign=%d dual=1 small_move_mdeg=%u small_accel_mrpm_s=%u continuous_abs=%u",
+        (unsigned long)rev,(unsigned long)hash,command_axis,(unsigned long)w[0],(unsigned long)w[1],(unsigned long)w[2],(unsigned long)w[3],(unsigned long)w[4],(unsigned long)w[5],command_axis?337000:358000,command_axis?-1:0,
+        CONTROL_CONTINUOUS_ABSOLUTE?0u:command_axis?20000u:0u,
+        CONTROL_CONTINUOUS_ABSOLUTE?(unsigned)lroundf(c.accel_rpm_s*1000):command_axis?114066u:150000u,
+        CONTROL_CONTINUOUS_ABSOLUTE);
 }
 bool app_test_prepare(const uint32_t a[6]) {(void)a;return false;}
 void app_test_text(char *text,size_t length) {snprintf(text,length,"T1 dual=1 supported=0 prepared=0 running=0 complete=0 aborted=0");}

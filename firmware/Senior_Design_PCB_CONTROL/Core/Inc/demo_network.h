@@ -7,6 +7,7 @@ typedef struct {
     network_state_t state;
     uint32_t phy_address,phy_id1,phy_id2,bsr,special_status;
     uint32_t tx_frames,rx_frames,rx_commands,rejected;
+    uint32_t command_rejected,owner_rejected,sequence_rejected,last_reject_ms,last_reject_axis;
 } network_diagnostics_t;
 extern volatile network_diagnostics_t g_network;
 void network_init(void);

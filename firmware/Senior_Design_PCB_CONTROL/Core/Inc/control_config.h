@@ -21,6 +21,18 @@
 #endif
 /* User's fixed encoder reports MD + ML. Keep the warning visible. MD, freshness,
  * continuity and plausibility checks remain required; this is not a health pass. */
+/* 0: existing stop-at-target trajectory; 1: streamed absolute reference.
+ * Active bench project opts in; reset/reflash is required to change mode. */
+#ifndef CONTROL_CONTINUOUS_ABSOLUTE
+#define CONTROL_CONTINUOUS_ABSOLUTE 1
+#endif
+#define CONTROL_TRACKING_VELOCITY_FF 1.0f
+#define CONTROL_TRACKING_FILTER_MS 10.0f
+#define CONTROL_TRACKING_VELOCITY_MAX_AGE_MS 100u
+#if CONTROL_CONTINUOUS_ABSOLUTE != 0 && CONTROL_CONTINUOUS_ABSOLUTE != 1
+#error Invalid continuous absolute mode
+#endif
+
 #define CONTROL_ALLOW_WEAK_MAGNET 1
 #define CONTROL_ENCODER_MAX_AGE_US 4000u
 /* One ADC sequence per 50 us; dual mode alternates axis contexts. Preserve
@@ -43,7 +55,7 @@
 #define CONTROL_CURRENT_KI 300.0f
 #define CONTROL_VELOCITY_KP 0.08f
 #define CONTROL_VELOCITY_KI 0.10f
-#define CONTROL_CAL_VOLTS 2.0f
+#define CONTROL_CAL_VOLTS 6.0f
 #define CONTROL_END_MARGIN_DEG 2.0f
 #define CONTROL_LONG_PRESS_MS 2000u
 #define DEMO_UDP_PORT 5005u

@@ -104,10 +104,10 @@ class TuningTests(unittest.TestCase):
     def test_local_labels_follow_selected_motor_profile(self):
         path=Path(__file__).resolve().parents[1]/'Core/Inc/control_config.h'
         tilt=read_config(path,axis=0);pan=read_config(path,axis=1)
-        self.assertEqual(tilt['CONTROL_POSITION_KP'],5.5)
+        self.assertEqual(tilt['CONTROL_POSITION_KP'],11.0)
         self.assertEqual(tilt['CONTROL_MAX_RPM'],110)
         self.assertEqual(tilt['CONTROL_ACCEL_RPM_S'],150)
-        self.assertEqual(pan['CONTROL_POSITION_KP'],5)
+        self.assertEqual(pan['CONTROL_POSITION_KP'],10.0)
         self.assertEqual(pan['CONTROL_ACCEL_RPM_S'],199.502)
         self.assertEqual(pan['CONTROL_VELOCITY_KI_V'],42.3)
 

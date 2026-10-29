@@ -107,3 +107,7 @@ MMIO memory on Windows. Python tests use real localhost UDP sockets. These tests
 do not prove ADC settling, PHY electrical operation, loop tuning or motor motion.
 
 Dual-motor bring-up: see [docs/DUAL_AXIS.md](docs/DUAL_AXIS.md). Working single-pan checkpoint: `3323cde`.
+
+Vision-interface tracking emulator: [docs/TRACKING_EMULATOR.md](docs/TRACKING_EMULATOR.md).
+
+Tracking gain comparison batch: [docs/TRACKING_TUNING.md](docs/TRACKING_TUNING.md).

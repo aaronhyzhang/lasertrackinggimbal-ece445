@@ -12,6 +12,8 @@ for inc in ('Core/Inc','Core/Src','Drivers/STM32H7xx_HAL_Driver/Inc','Drivers/CM
 cases=[]
 cases.append(('dual_app',['-DCONTROL_DUAL_AXIS=1','-DCONTROL_MOTION_ENABLED=1'],
     [root/'Tests/test_dual_app.c',root/'Core/Src/position_control.c']))
+cases.append(('dual_app_continuous',['-DCONTROL_DUAL_AXIS=1','-DCONTROL_MOTION_ENABLED=1','-DCONTROL_CONTINUOUS_ABSOLUTE=1'],
+    [root/'Tests/test_dual_app.c',root/'Core/Src/position_control.c']))
 for current_pi in (0,1):
     cases.append((f'pan_coordinates_{current_pi}',
         ['-DPCB_TEST_AXIS=1','-DCONTROL_MOTION_ENABLED=1',f'-DCONTROL_CURRENT_PI_ENABLED={current_pi}'],
@@ -35,6 +37,8 @@ cases.append(('network',['-DCONTROL_SOURCE_ETHERNET=1'],
 cases.append(('dual_network',['-DCONTROL_DUAL_AXIS=1','-DCONTROL_SOURCE_ETHERNET=1'],
               [root/'Tests/test_network.c',root/'Core/Src/demo_protocol.c',*lwip,root/'Middlewares/LwIP/src/netif/ethernet.c']))
 for name,defines,sources in cases:
+    if not any(d.startswith('-DCONTROL_CONTINUOUS_ABSOLUTE=') for d in defines):
+        defines=[*defines,'-DCONTROL_CONTINUOUS_ABSOLUTE=0']
     if not any(d.startswith('-DCONTROL_DUAL_AXIS=') for d in defines):defines=[*defines,'-DCONTROL_DUAL_AXIS=0']
     exe=out/f'{name}.exe'
     subprocess.run([str(a.zig),'cc',*flags,*defines,*map(str,sources),'-lm','-o',str(exe)],check=True)

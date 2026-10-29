@@ -4,6 +4,11 @@
 #include <stdlib.h>
 unsigned board_active_axis;volatile unsigned pcb_current_axis;
 void board_select_axis(unsigned i){board_active_axis=i;}
+volatile network_diagnostics_t g_network;
+volatile driver_trip_snapshot_t g_driver_trip;
+void board_feedback_driver(unsigned axis,sense_driver_t *out) {
+    (void)axis;memset(out,0,sizeof(*out));out->reg[0]=0x400;out->read_mask=127;
+}
 static uint32_t us,kills,writes;
 static uint32_t mask,trip_fault;
 static bool interrupt_on_clock_read;
@@ -60,6 +65,9 @@ int main(void){
         tick();
     }
     assert(dual[0].servo.state==SERVO_RUNNING && dual[1].servo.state==SERVO_RUNNING);
+    app_select_axis(0);control_input_t received=dual_inputs(0);
+    assert(received.position_sequence==1 && received.position_ms==1);
+    assert(received.command_ms>received.position_ms); /* HB renews lease, never target derivative age. */
     for(unsigned i=0;i<2;i++){pcb_current_axis=i;app_current_sample();}
     assert(writes==2);
     app_select_axis(1);assert(!app_position(SOURCE_ETHERNET,338000));
@@ -88,5 +96,34 @@ int main(void){
     in.current_a[2]=NAN;position_fast(&s,&in,&out);assert(s.fault==SERVO_CURRENT && !out.pwm);
     puts("PASS explicit dual magnitude bypass retains invalid/nonfinite and stale-current checks");
     puts("PASS dual 158-us frame, wake/fast/slow consistency, 300-us boundary, stale and invalid-frame faults");
+    /* Diagnostic snapshots must be read-only and below Ethernet MTU. */
+    app_init();app_select_axis(0);dual[0].servo.state=SERVO_READY;dual[0].servo.zero_set=true;
+    assert(app_position(SOURCE_ETHERNET,90000));us+=10*1000;
+    assert(app_position(SOURCE_ETHERNET,91000));
+    uint32_t lease=dual[0].command_ms,rx=dual[0].rx_count;
+    char diag[1400];app_config_text(diag,640);
+    assert(strstr(diag,CONTROL_CONTINUOUS_ABSOLUTE?"continuous_abs=1":"continuous_abs=0"));
+    if(CONTROL_CONTINUOUS_ABSOLUTE)assert(strstr(diag,"small_move_mdeg=0"));
+    app_diag_text(diag,sizeof(diag));
+    assert(strstr(diag,"rx_mdeg=91000") && strstr(diag,"rx_n=2") && strstr(diag,"rx_dt_ms=10"));
+    assert(strlen(diag)<1399 && dual[0].command_ms==lease && dual[0].rx_count==rx);
+    app_motion_text(diag,sizeof(diag),123,456);
+    assert(strstr(diag,"session=123 seq=456") && strstr(diag,"p0_mdeg=") && strstr(diag,"p1_mdeg="));
+    assert(dual[0].command_ms==lease && dual[0].rx_count==rx);
+    app_health_text(diag,sizeof(diag));assert(strstr(diag,"r0=1024") && strlen(diag)<1399);
+    assert(dual[0].command_ms==lease && dual[0].servo.state==SERVO_READY);
+    dual[0].servo.trip_captured=true;dual[0].servo.trip_input=dual_inputs(0);
+    dual[0].servo.trip_input.encoder_transport=false;
+    app_health_text(diag,sizeof(diag));assert(strstr(diag,"f_mask=8 ") && strstr(diag,"f_enc_ok=0"));
+    dual[0].servo.trip_input.encoder_transport=true;dual[0].servo.trip_input.encoder_status=0x13;
+    app_health_text(diag,sizeof(diag));assert(strstr(diag,"f_mask=32 ") && strstr(diag,"f_enc_status=19"));
+    dual[0].servo.trip_input.encoder_status=0x33;dual[0].servo.trip_input.current_valid=false;
+    app_health_text(diag,sizeof(diag));assert(strstr(diag,"f_mask=1 ") && strstr(diag,"f_cur_ok=0"));
+    /* Maximum counters/NaN still produce a complete packet, never truncation. */
+    dual[0].rx_count=dual[0].rx_ms=dual[0].rx_min_ms=dual[0].rx_max_ms=UINT32_MAX;
+    dual[0].servo.position_deg=NAN;g_network.tx_frames=g_network.rx_frames=UINT32_MAX;
+    app_diag_text(diag,sizeof(diag));assert(strstr(diag,"pos_mdeg=-2147483648") && strstr(diag,"accel_mrpm_s="));
+    app_health_text(diag,sizeof(diag));assert(strstr(diag,"f_raw_c=") && diag[0]=='H');
+    puts("PASS read-only motion/health snapshots, RX versus lease timestamps, bounded packets and NaN sentinel");
     puts("PASS independent gains, simultaneous S1 arm, both fast paths, pan bounds and shared stop/fault");
 }

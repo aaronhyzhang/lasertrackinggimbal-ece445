@@ -40,12 +40,14 @@ class Client:
         expected = f'OK G1 {self.session} {self.sequence}'
         deadline = time.monotonic() + 0.3
         while time.monotonic() < deadline:
-            text = self.sock.recv(1024).decode('ascii')
+            text = self.sock.recv(2048).decode('ascii')
             if text.startswith('ERR'):
                 raise RuntimeError(text)
             if operation == 'STATUS' and text.startswith('S1 '):
                 return status_fields(text)
-            if operation == 'CONFIG' and text.startswith('C1 '):
+            if ((operation == 'CONFIG' and text.startswith('C1 ')) or
+                (operation == 'DIAG' and text.startswith('D1 ')) or
+                (operation == 'HEALTH' and text.startswith('H1 '))):
                 fields=dict(item.split('=',1) for item in text.split()[1:])
                 for key,value in fields.items():
                     try:fields[key]=int(value)

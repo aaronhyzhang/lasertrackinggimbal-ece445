@@ -59,7 +59,8 @@ void position_init_axis(position_control_t *s,unsigned axis) {
         (position_config_t){TILT_MAX_RPM,TILT_ACCEL_RPM_S,TILT_POSITION_KP,TILT_VELOCITY_KP_V,TILT_VELOCITY_KI_V,TILT_RUN_VOLTS};
 }
 void position_stop(position_control_t *s) {
-    s->move_profile_valid=false;
+    s->move_profile_valid=false;s->tracking_started=false;
+    s->tracking_raw_rpm=s->tracking_target_rpm=s->tracking_velocity_rpm=s->tracking_following_deg=0;
     if (s->state!=SERVO_FAULT) s->state=s->commutation_calibrated?SERVO_READY:SERVO_OFF;
     s->iq_target_a=s->vq_target_v=s->trajectory_rpm=0;s->settled=false;
     s->fast_count=s->previous_sequence=0;
@@ -103,6 +104,8 @@ static bool encoder_update(position_control_t *s,const control_input_t *in) {
     if (s->zero_set) s->position_deg=coordinate_sign(s)*(s->raw_turns-s->zero_turns)*360.0f;
     return true;
 }
+#include "continuous_absolute.inc"
+
 static void enter(position_control_t *s,servo_state_t state,uint32_t now) {
     s->state=state;s->stage_ms=now;s->cal_good_samples=0;
 }
@@ -125,7 +128,7 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
         s->zero_turns=s->raw_turns;s->position_deg=0;s->zero_set=true;
     } else if (action==SERVO_ARM && s->state==SERVO_READY && s->zero_set && enc &&
                in->command_valid && CONTROL_MOTION_ENABLED) {
-        s->trajectory_deg=s->position_deg;s->trajectory_rpm=0;s->move_profile_valid=false;
+        s->trajectory_deg=s->position_deg;s->trajectory_rpm=0;s->move_profile_valid=false;s->tracking_started=false;
         s->velocity_integral=s->id_integral=s->iq_integral=0;
         s->following_ms=s->settled_ms=0;
         enter(s,SERVO_WAKE_RUN,in->now_ms);
@@ -169,7 +172,7 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
         fail(s,SERVO_TRAVEL,in);return;
     }
     if (in->experiment_mode==1 || in->experiment_mode==3) {
-        s->requested_deg=s->target_deg=s->trajectory_deg=s->position_deg;s->trajectory_rpm=0;s->move_profile_valid=false;
+        s->requested_deg=s->target_deg=s->trajectory_deg=s->position_deg;s->trajectory_rpm=0;s->move_profile_valid=false;s->tracking_started=false;
         s->velocity_integral=0;s->velocity_target_rad_s=s->velocity_error_rad_s=s->velocity_p_v=0;
         s->requested_v=in->experiment_value;
         float limit=position_voltage_limit(s,in->bus_v);
@@ -180,6 +183,17 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
     s->requested_deg=in->target_deg;
     s->target_deg=clamp(in->target_deg,(s->axis?PAN_COMMAND_MIN_DEG:TILT_COMMAND_MIN_DEG),(s->axis?PAN_COMMAND_MAX_DEG:TILT_COMMAND_MAX_DEG));
     /* Linear error: deliberately no shortest-arc/wrap operation here. */
+    bool continuous=CONTROL_CONTINUOUS_ABSOLUTE && CONTROL_SOURCE_ETHERNET && in->experiment_mode==0;
+    float velocity_target;
+    if(continuous) {
+        velocity_target=continuous_absolute_step(s,in);
+        /* Target error can legitimately be hundreds of degrees after a new
+         * command. Monitor integrated commanded-minus-measured speed instead. */
+        s->tracking_following_deg+=(velocity_target-s->velocity_rad_s)*(180.0f/PI)*0.001f;
+        if(fabsf(s->tracking_following_deg)>30) {
+            if(++s->following_ms>=200u) {fail(s,SERVO_FOLLOWING,in);return;}
+        } else s->following_ms=0;
+    } else {
     float distance=s->target_deg-s->trajectory_deg;
     if (!s->move_profile_valid || s->move_target_deg!=s->target_deg) {
         s->move_target_deg=s->target_deg;
@@ -200,10 +214,12 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
     else s->trajectory_deg=clamp(s->trajectory_deg+step,0,(s->axis?PAN_TRAVEL_MAX_DEG:TILT_TRAVEL_MAX_DEG));
     s->trajectory_rpm=v/6;
     float error=s->trajectory_deg-s->position_deg;
+    s->tracking_following_deg=error;
     if (in->experiment_mode!=2 && fabsf(error)>30) { if (++s->following_ms>=200u) { fail(s,SERVO_FOLLOWING,in);return; } }
     else s->following_ms=0;
-    float velocity_target=clamp(radians(v)+s->config.position_kp*radians(error),
+    velocity_target=clamp(radians(v)+s->config.position_kp*radians(error),
         -s->config.max_rpm*(TURN/60),s->config.max_rpm*(TURN/60));
+    }
     if (in->experiment_mode==2) velocity_target=clamp(in->experiment_value*(TURN/60),
         -s->config.max_rpm*(TURN/60),s->config.max_rpm*(TURN/60));
     /* At the endpoints forbid an effort that would drive out of the turn. */
@@ -226,6 +242,8 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
      * gate. Require finished trajectory and a continuous stable position window. */
     bool eligible=in->experiment_mode==0 && fabsf(s->trajectory_deg-s->target_deg)<0.01f &&
         fabsf(s->trajectory_rpm)<0.01f && fabsf(in->target_deg-s->position_deg)<=1.0f;
+    if(continuous) eligible=fabsf(in->target_deg-s->position_deg)<=1.0f &&
+        fabsf(s->tracking_target_rpm)<0.5f && fabsf(s->tracking_velocity_rpm)<2.0f;
     if (!eligible || s->settle_target_deg!=s->target_deg) s->settled_ms=0;
     s->settle_target_deg=s->target_deg;
     if (eligible) {
@@ -238,6 +256,7 @@ void position_tick(position_control_t *s,const control_input_t *in,servo_action_
         if (s->settled_ms<250u) ++s->settled_ms;
     }
     s->settled=eligible && s->settled_ms>=250u;
+    if(continuous && s->settled) s->tracking_following_deg=0;
 }
 void position_fast(position_control_t *s,const control_input_t *in,control_output_t *out) {
     memset(out,0,sizeof(*out));for (unsigned j=0;j<3;++j) out->duty[j]=0.5f;

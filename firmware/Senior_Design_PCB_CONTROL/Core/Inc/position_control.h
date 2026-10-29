@@ -25,6 +25,7 @@ typedef struct {
     bool temperature_valid,command_valid;
     float bus_v,temperature_c,target_deg,current_a[3]; /* Current INTO motor winding. */
     uint32_t command_ms;
+    uint32_t position_sequence,position_ms; /* Accepted POSITION only, not heartbeats. */
     uint32_t analog_age_ms,adc_errors[3];
     uint8_t adc_fresh_mask,adc_failed_mask;
     uint32_t current_timer_count,current_timer_cr1,current_adc_clock_prescaler;
@@ -41,6 +42,10 @@ typedef struct {
     float settle_target_deg,settle_min_deg,settle_max_deg;
     float velocity_target_rad_s,velocity_error_rad_s,velocity_p_v,requested_v;
     bool voltage_saturated;
+    bool tracking_started;
+    uint32_t tracking_target_sequence,tracking_target_ms;
+    float tracking_previous_target_deg,tracking_previous_rate_rpm,tracking_raw_rpm,tracking_target_rpm;
+    float tracking_velocity_rpm,tracking_following_deg;
     servo_state_t state;
     servo_fault_t fault;
     bool commutation_calibrated,zero_set,weak_magnet,settled;

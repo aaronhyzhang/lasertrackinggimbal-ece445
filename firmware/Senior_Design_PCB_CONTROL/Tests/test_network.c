@@ -26,6 +26,9 @@ uint32_t HAL_GetUIDw1(void) { return 0xabcdef01u; }
 uint32_t HAL_GetUIDw2(void) { return 0x456789abu; }
 void Error_Handler(void) { abort(); }
 void app_status(app_status_t *s) { *s=app; }
+void app_motion_text(char *t,size_t n,uint32_t session,uint32_t seq){(void)session;(void)seq;snprintf(t,n,"M1 TEST");}
+void app_diag_text(char *t,size_t n){snprintf(t,n,"D1 TEST");}
+void app_health_text(char *t,size_t n){snprintf(t,n,"H1 TEST");}
 void app_status_text(char *text,size_t length) { snprintf(text,length,"S1 TEST"); }
 void app_stop(void) { ++stopped;app.servo.state=SERVO_READY; }
 bool app_position(command_source_t source,uint32_t mdeg) {
@@ -112,6 +115,14 @@ int main(void) {
     inject("G1 2 1 POSITION 180000",1,40001,"OK G1 2 1",false);assert(addressed_axis==1);
     assert(owners[0].valid && owners[1].valid && owners[0].session==1 && owners[1].session==2);
     inject("G1 2 2 HEARTBEAT",1,40001,"OK G1 2 2",false);
+    uint32_t owner_time=owners[1].ms,seq=owners[1].sequence;
+    app.servo.state=SERVO_RUNNING;
+    inject("G1 999 1 MOTION",3,49999,"M1 TEST",false);
+    inject("G1 999 1 DIAG",3,49999,"D1 TEST",false);
+    inject("G1 999 1 HEALTH",3,49999,"H1 TEST",false);
+    assert(owners[1].ms==owner_time && owners[1].sequence==seq && owners[1].session==2);
+    assert(stopped==0 && positions==2);
+    app.servo.state=SERVO_READY;
     target_port=DEMO_UDP_PORT;
     inject("G1 1 2 HEARTBEAT",1,40000,"OK G1 1 2",false);
     inject("G1 9 1 DISABLE",1,40000,"OK DISABLED",false);

@@ -32,4 +32,7 @@ size_t app_trace_read(uint32_t first,void *bytes,size_t length);
 bool app_set_parameter(uint32_t key,uint32_t value);
 bool app_test_prepare(const uint32_t args[6]);
 void app_status_text(char *text,size_t length);
+void app_motion_text(char *text,size_t length,uint32_t session,uint32_t sequence);
+void app_diag_text(char *text,size_t length);
+void app_health_text(char *text,size_t length);
 #endif

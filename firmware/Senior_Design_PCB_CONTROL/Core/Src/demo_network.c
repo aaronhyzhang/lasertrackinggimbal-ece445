@@ -130,6 +130,17 @@ static void received(void *arg,struct udp_pcb *pcb,struct pbuf *p,const ip_addr_
     if (command.operation==NET_STATUS) {
         char response[640]; app_status_text(response,sizeof(response)); reply(ip,port,response); return;
     }
+    if(command.operation==NET_MOTION) {
+        char response[700];app_motion_text(response,sizeof(response),command.session,command.sequence);
+        reply(ip,port,response);return;
+    }
+    if (command.operation==NET_DIAG || command.operation==NET_HEALTH) {
+        /* Read only: no owner/sequence/lease update and never an arm or stop. */
+        char response[1400];
+        if(command.operation==NET_DIAG) app_diag_text(response,sizeof(response));
+        else app_health_text(response,sizeof(response));
+        reply(ip,port,response);return;
+    }
     if (command.operation==NET_CONFIG || command.operation==NET_TESTINFO) {
         char response[640];
         if (command.operation==NET_CONFIG) app_config_text(response,sizeof(response));
@@ -152,11 +163,11 @@ static void received(void *arg,struct udp_pcb *pcb,struct pbuf *p,const ip_addr_
         bool inhibited=s.servo.state==SERVO_OFF || s.servo.state==SERVO_READY;
         if ((command.operation!=NET_POSITION && command.operation!=NET_CALIBRATE && command.operation!=NET_ZERO &&
              command.operation!=NET_SET && command.operation!=NET_TEST) || !inhibited ||
-            (owner_valid && now-owner_ms<=CONTROL_COMMAND_MAX_AGE_MS)) { reply(ip,port,"ERR owner"); return; }
+            (owner_valid && now-owner_ms<=CONTROL_COMMAND_MAX_AGE_MS)) { ++g_network.owner_rejected; reply(ip,port,"ERR owner"); return; }
         owner_ip=*ip; owner_port=port; owner_session=command.session;
         owner_valid=true; owner_sequence=command.sequence-1u;
     }
-    if (!protocol_newer(command.sequence,owner_sequence)) { reply(ip,port,"ERR sequence"); return; }
+    if (!protocol_newer(command.sequence,owner_sequence)) { ++g_network.sequence_rejected; reply(ip,port,"ERR sequence"); return; }
     bool ok=command.operation==NET_SET ? app_set_parameter(command.args[0],command.args[1]) :
             command.operation==NET_TEST ? app_test_prepare(command.args) :
             command.operation==NET_ZERO ? app_zero(SOURCE_ETHERNET) :
@@ -164,6 +175,13 @@ static void received(void *arg,struct udp_pcb *pcb,struct pbuf *p,const ip_addr_
             command.operation==NET_POSITION ? app_position(SOURCE_ETHERNET,command.millidegrees) :
                                              app_heartbeat(SOURCE_ETHERNET);
     if (ok) { owner_sequence=command.sequence; owner_ms=now; }
+    else { ++g_network.command_rejected;g_network.last_reject_ms=now;
+#if CONTROL_DUAL_AXIS
+        g_network.last_reject_axis=network_axis;
+#else
+        g_network.last_reject_axis=PCB_TEST_AXIS;
+#endif
+    }
     char response[64]; snprintf(response,sizeof(response),"%s G1 %lu %lu",ok?"OK":"ERR",
         (unsigned long)command.session,(unsigned long)command.sequence); reply(ip,port,response);
 }

@@ -17,7 +17,7 @@ static arm_button_t arm_button;
 static volatile bool stop_pending,command_valid;
 static volatile bool calibration_pending,remote_calibration;
 static volatile bool zero_pending;
-static volatile uint32_t command_ms;
+static volatile uint32_t command_ms,position_sequence,position_ms;
 static volatile float command_deg;
 static volatile uint32_t foreground_ms,last_tick_us;
 static uint32_t last_feed,stop_since;
@@ -26,7 +26,7 @@ volatile app_status_t g_app_status;
 void app_init(void) {
     position_init(&servo);memset(&arm_button,0,sizeof(arm_button));
     commission_init();
-    stop_pending=command_valid=false;command_ms=0;command_deg=0;
+    stop_pending=command_valid=false;command_ms=position_ms=position_sequence=0;command_deg=0;
     calibration_pending=remote_calibration=false;
     zero_pending=false;
     foreground_ms=last_feed=HAL_GetTick();last_tick_us=board_us();
@@ -53,7 +53,7 @@ static control_input_t inputs(void) {
     }
     in.zero_ready=b.current_zero_ready;in.current_valid=in.current_valid && in.zero_ready;
     if (CONTROL_SOURCE_ETHERNET) {
-        in.target_deg=command_deg;in.command_valid=command_valid;in.command_ms=command_ms;
+        in.target_deg=command_deg;in.command_valid=command_valid;in.command_ms=command_ms;in.position_sequence=position_sequence;in.position_ms=position_ms;
     } else {
         /* Full pot travel is ratiometric 0..3.3 V -> requested 0..360 degrees.
          * The applied target retains a two-degree endpoint margin. */
@@ -186,7 +186,7 @@ bool app_position(command_source_t source,uint32_t mdeg) {
         !g_commission.prepared && !g_commission.running &&
         (servo.state==SERVO_READY || servo.state==SERVO_RUNNING || servo.state==SERVO_WAKE_RUN) && servo.zero_set;
     if (servo.state==SERVO_RUNNING && HAL_GetTick()-command_ms>CONTROL_COMMAND_MAX_AGE_MS) ok=false;
-    if (ok) { g_commission.authorized=false;command_deg=(float)mdeg/1000;command_ms=HAL_GetTick();command_valid=true; }
+    if (ok) { g_commission.authorized=false;command_deg=(float)mdeg/1000;command_ms=HAL_GetTick();position_ms=command_ms;++position_sequence;command_valid=true; }
     board_unlock(m);return ok;
 }
 bool app_calibrate(command_source_t source) {
@@ -247,7 +247,7 @@ bool app_test_prepare(const uint32_t a[6]) {
     if (a[0]==1 || a[0]==3) ok=ok && (float)a[1]/1000<=position_voltage_limit(&servo,in.bus_v);
     if (a[0]==2) ok=ok && (float)a[1]/1000<=servo.config.max_rpm;
     if (ok) ok=commission_prepare(a[0],a[1],a[2],a[3],a[4],a[5]);
-    if (ok) { command_deg=(float)a[4]/1000;command_ms=HAL_GetTick();command_valid=true; }
+    if (ok) { command_deg=(float)a[4]/1000;command_ms=HAL_GetTick();position_ms=command_ms;++position_sequence;command_valid=true; }
     board_unlock(m);return ok;
 }
 void app_config_text(char *text,size_t length) {
@@ -261,13 +261,13 @@ void app_config_text(char *text,size_t length) {
     for(unsigned i=0;i<8;++i) for(unsigned byte=0;byte<4;++byte) { hash^=(words[i]>>(8*byte))&255u;hash*=16777619u; }
     snprintf(text,length,"C1 schema=1 build=commission-20261027 revision=%lu checksum=%lu axis=%u source=%u current_pi=%u "
         "velocity_kp=%ld velocity_ki=%ld position_kp=%ld max_rpm=%ld accel_rpm_s=%ld run_volts=%ld "
-        "duty_span=%ld voltage_limit=%ld min_mdeg=%ld max_mdeg=%ld encoder_sign=%d",
+        "duty_span=%ld voltage_limit=%ld min_mdeg=%ld max_mdeg=%ld encoder_sign=%d continuous_abs=%u",
         (unsigned long)rev,(unsigned long)hash,PCB_TEST_AXIS,CONTROL_SOURCE_ETHERNET,CONTROL_CURRENT_PI_ENABLED,
         (long)lroundf(c.velocity_kp*1000),(long)lroundf(c.velocity_ki*1000),(long)lroundf(c.position_kp*1000),
         (long)lroundf(c.max_rpm*1000),(long)lroundf(c.accel_rpm_s*1000),(long)lroundf(c.run_volts*1000),
         (long)lroundf(position_duty_span()*1000),(long)lroundf(CONTROL_VOLT_LIMIT*1000),
         (long)lroundf(CONTROL_COMMAND_MIN_DEG*1000),(long)lroundf(CONTROL_COMMAND_MAX_DEG*1000),
-        CONTROL_ENCODER_POSITIVE_SIGN);
+        CONTROL_ENCODER_POSITIVE_SIGN,CONTROL_CONTINUOUS_ABSOLUTE && CONTROL_SOURCE_ETHERNET);
 }
 void app_test_text(char *text,size_t length) {
     uint32_t m=board_lock();commission_state_t c=g_commission;board_unlock(m);
@@ -291,3 +291,5 @@ void app_status_text(char *text,size_t length) {
 }
 
 #endif
+
+#include "live_diagnostics.inc"
