@@ -168,7 +168,8 @@ static void received(void *arg,struct udp_pcb *pcb,struct pbuf *p,const ip_addr_
         owner_valid=true; owner_sequence=command.sequence-1u;
     }
     if (!protocol_newer(command.sequence,owner_sequence)) { ++g_network.sequence_rejected; reply(ip,port,"ERR sequence"); return; }
-    bool ok=command.operation==NET_SET ? app_set_parameter(command.args[0],command.args[1]) :
+    bool ok=command.operation==NET_ARM ? app_arm(SOURCE_ETHERNET) :
+            command.operation==NET_SET ? app_set_parameter(command.args[0],command.args[1]) :
             command.operation==NET_TEST ? app_test_prepare(command.args) :
             command.operation==NET_ZERO ? app_zero(SOURCE_ETHERNET) :
             command.operation==NET_CALIBRATE ? app_calibrate(SOURCE_ETHERNET) :

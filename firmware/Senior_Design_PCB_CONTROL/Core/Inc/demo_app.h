@@ -26,6 +26,7 @@ bool app_position(command_source_t source,uint32_t millidegrees);
 bool app_heartbeat(command_source_t source);
 bool app_calibrate(command_source_t source);
 bool app_zero(command_source_t source);
+bool app_arm(command_source_t source);
 void app_config_text(char *text,size_t length);
 void app_test_text(char *text,size_t length);
 size_t app_trace_read(uint32_t first,void *bytes,size_t length);

@@ -6,7 +6,7 @@
 #endif
 typedef struct {
     position_control_t servo;
-    bool valid,calibrate,calibrating,zero;
+    bool valid,calibrate,calibrating,zero,arm_pending;
     float target;
     uint32_t command_ms,revision;
     /* Diagnostic-only motion and accepted-POSITION statistics. */
@@ -21,6 +21,20 @@ static arm_button_t dual_arm;
 static volatile bool dual_stop;
 static uint32_t dual_foreground_ms,dual_last_tick,dual_last_feed;
 void app_select_axis(unsigned axis) { if(axis<2) command_axis=axis; }
+static bool dual_can_arm(unsigned i) {
+    dual_axis_t *d=&dual[i];
+    bool ok=CONTROL_ETHERNET_ARM_ENABLED && CONTROL_SOURCE_ETHERNET && CONTROL_MOTION_ENABLED &&
+        !dual_stop && !board_stop_pressed() && d->valid && !d->zero && !d->calibrate && !d->calibrating &&
+        d->servo.state==SERVO_READY && d->servo.fault==SERVO_OK &&
+        d->servo.commutation_calibrated && d->servo.zero_set &&
+        HAL_GetTick()-d->command_ms<=CONTROL_COMMAND_MAX_AGE_MS;
+    for(unsigned j=0;j<2;j++) {
+        servo_state_t state=dual[j].servo.state;
+        if(state==SERVO_FAULT || dual[j].calibrate || dual[j].calibrating ||
+           state==SERVO_WAKE_CAL || state==SERVO_ALIGN || state==SERVO_SWEEP || state==SERVO_RETURN)ok=false;
+    }
+    return ok;
+}
 static bool dual_active(const position_control_t *s) {
     return s->state==SERVO_WAKE_CAL || s->state==SERVO_WAKE_RUN || position_driving(s);
 }
@@ -42,7 +56,7 @@ void app_init(void) {
 }
 void app_stop(void) {
     uint32_t m=board_lock();dual_stop=true;board_kill();
-    for(unsigned i=0;i<2;i++) dual[i].valid=dual[i].calibrate=dual[i].calibrating=dual[i].zero=false;
+    for(unsigned i=0;i<2;i++) dual[i].valid=dual[i].calibrate=dual[i].calibrating=dual[i].zero=dual[i].arm_pending=false;
     board_unlock(m);
 }
 static control_input_t dual_inputs(unsigned i) {
@@ -78,10 +92,11 @@ void app_control_tick(void) {
     if(stop) { board_kill();dual_arm.released=false; }
     for(unsigned i=0;i<2;i++) {
         dual_axis_t *d=&dual[i];control_input_t in=dual_inputs(i);servo_action_t action=SERVO_NO_ACTION;
+        bool remote_arm=d->arm_pending && dual_can_arm(i);d->arm_pending=false;
         if(stop) { action=SERVO_STOP;d->valid=d->calibrating=d->calibrate=d->zero=false; }
         else if(d->calibrate) { d->calibrate=false;d->calibrating=true;action=SERVO_CALIBRATE;board_release_stop(); }
         else if(d->zero) { d->zero=false;action=SERVO_SET_ZERO; }
-        else if(arm && d->valid && d->servo.state==SERVO_READY) { action=SERVO_ARM;board_release_stop(); }
+        else if((arm || remote_arm) && d->valid && d->servo.state==SERVO_READY) { action=SERVO_ARM;board_release_stop(); }
         if(d->calibrating && in.now_ms-d->command_ms>CONTROL_COMMAND_MAX_AGE_MS)
             position_trip(&d->servo,&in,SERVO_COMMAND_TIMEOUT);
         if(g_axis_status[i].ticks && (elapsed<700 || elapsed>1500)) position_trip(&d->servo,&in,SERVO_TIMING);
@@ -134,6 +149,13 @@ bool app_position(command_source_t source,uint32_t deg) {
     }
     board_unlock(m);return ok;
 }
+bool app_arm(command_source_t source) {
+    uint32_t m=board_lock();
+    bool ok=source==SOURCE_ETHERNET && dual_can_arm(command_axis);
+    if(ok)dual[command_axis].arm_pending=true;
+    /* One-shot request only: no automatic retry, target change or lease renewal. */
+    board_unlock(m);return ok;
+}
 bool app_heartbeat(command_source_t source) {
     uint32_t m=board_lock();dual_axis_t *d=&dual[command_axis];
     bool ok=source==SOURCE_ETHERNET && d->valid && d->servo.state!=SERVO_FAULT && HAL_GetTick()-d->command_ms<=500;
@@ -176,11 +198,11 @@ void app_config_text(char *text,size_t length) {
     uint32_t w[8]={(uint32_t)lroundf(c.velocity_kp*1000),(uint32_t)lroundf(c.velocity_ki*1000),(uint32_t)lroundf(c.position_kp*1000),
         (uint32_t)lroundf(c.max_rpm*1000),(uint32_t)lroundf(c.accel_rpm_s*1000),(uint32_t)lroundf(c.run_volts*1000),250,6000};
     uint32_t hash=2166136261u;for(unsigned i=0;i<8;i++)for(unsigned b=0;b<4;b++){hash^=(w[i]>>(b*8))&255;hash*=16777619u;}
-    snprintf(text,length,"C1 schema=1 build=dual-20261027 revision=%lu checksum=%lu axis=%u source=1 current_pi=0 velocity_kp=%lu velocity_ki=%lu position_kp=%lu max_rpm=%lu accel_rpm_s=%lu run_volts=%lu duty_span=250 voltage_limit=6000 min_mdeg=2000 max_mdeg=%u encoder_sign=%d dual=1 small_move_mdeg=%u small_accel_mrpm_s=%u continuous_abs=%u",
+    snprintf(text,length,"C1 schema=1 build=dual-20261027 revision=%lu checksum=%lu axis=%u source=1 current_pi=0 velocity_kp=%lu velocity_ki=%lu position_kp=%lu max_rpm=%lu accel_rpm_s=%lu run_volts=%lu duty_span=250 voltage_limit=6000 min_mdeg=2000 max_mdeg=%u encoder_sign=%d dual=1 small_move_mdeg=%u small_accel_mrpm_s=%u continuous_abs=%u remote_arm=%u",
         (unsigned long)rev,(unsigned long)hash,command_axis,(unsigned long)w[0],(unsigned long)w[1],(unsigned long)w[2],(unsigned long)w[3],(unsigned long)w[4],(unsigned long)w[5],command_axis?337000:358000,command_axis?-1:0,
         CONTROL_CONTINUOUS_ABSOLUTE?0u:command_axis?20000u:0u,
         CONTROL_CONTINUOUS_ABSOLUTE?(unsigned)lroundf(c.accel_rpm_s*1000):command_axis?114066u:150000u,
-        CONTROL_CONTINUOUS_ABSOLUTE);
+        CONTROL_CONTINUOUS_ABSOLUTE,CONTROL_ETHERNET_ARM_ENABLED);
 }
 bool app_test_prepare(const uint32_t a[6]) {(void)a;return false;}
 void app_test_text(char *text,size_t length) {snprintf(text,length,"T1 dual=1 supported=0 prepared=0 running=0 complete=0 aborted=0");}

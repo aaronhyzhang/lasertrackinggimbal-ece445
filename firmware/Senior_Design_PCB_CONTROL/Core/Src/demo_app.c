@@ -202,6 +202,8 @@ bool app_calibrate(command_source_t source) {
     }
     board_unlock(m);return ok;
 }
+/* Remote ARM is intentionally limited to the dual-axis Ethernet build. */
+bool app_arm(command_source_t source) { (void)source;return false; }
 bool app_zero(command_source_t source) {
     uint32_t m=board_lock();
     bool ok=CONTROL_SOURCE_ETHERNET && CONTROL_MOTION_ENABLED && source==SOURCE_ETHERNET &&

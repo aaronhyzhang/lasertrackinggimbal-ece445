@@ -14,7 +14,7 @@ __declspec(dllimport) void *VirtualAlloc(void *,size_t,unsigned long,unsigned lo
 static uint32_t now;
 static app_status_t app;
 static unsigned stopped,positions,responses;
-static unsigned calibrations;
+static unsigned calibrations,arms;
 static bool link=true;
 static uint32_t target;
 static unsigned addressed_axis;static uint16_t target_port=DEMO_UDP_PORT;
@@ -34,6 +34,7 @@ void app_stop(void) { ++stopped;app.servo.state=SERVO_READY; }
 bool app_position(command_source_t source,uint32_t mdeg) {
     assert(source==SOURCE_ETHERNET && mdeg<=360000);target=mdeg;++positions;return true;
 }
+bool app_arm(command_source_t source) { assert(source==SOURCE_ETHERNET);++arms;return true; }
 bool app_heartbeat(command_source_t source) { assert(source==SOURCE_ETHERNET);return true; }
 void app_config_text(char *text,size_t length) { snprintf(text,length,"C1 schema=1"); }
 void app_test_text(char *text,size_t length) { snprintf(text,length,"T1 trial=1"); }
@@ -127,7 +128,13 @@ int main(void) {
     inject("G1 1 2 HEARTBEAT",1,40000,"OK G1 1 2",false);
     inject("G1 9 1 DISABLE",1,40000,"OK DISABLED",false);
     assert(!owners[0].valid && !owners[1].valid && stopped==1);
-    puts("PASS real LwIP two-port routing, independent ownership/sequence/heartbeat, global DISABLE");return 0;
+    inject("G1 77 1 ARM",1,41000,"ERR owner",false);assert(arms==0);
+    inject("G1 77 1 POSITION 170000",1,41000,"OK G1 77 1",false);
+    inject("G1 77 2 ARM 1",1,41000,"ERR syntax",false);assert(arms==0);
+    inject("G1 77 2 ARM",1,41001,"ERR owner",false);assert(arms==0);
+    inject("G1 77 2 ARM",1,41000,"OK G1 77 2",false);assert(arms==1);
+    inject("G1 77 2 ARM",1,41000,"ERR sequence",false);assert(arms==1);
+    puts("PASS real LwIP two-port routing, owner-only ARM, replay rejection and global DISABLE");return 0;
 #endif
     inject("G1 1 1 POSITION 90000",1,40000,"OK G1 1 1",false);assert(target==90000 && positions==1);
     inject("G1 1 1 POSITION 90000",1,40000,"ERR sequence",false);

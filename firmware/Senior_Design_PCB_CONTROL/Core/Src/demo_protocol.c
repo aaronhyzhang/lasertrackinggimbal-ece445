@@ -46,6 +46,7 @@ bool protocol_parse(const void *bytes,size_t length,net_command_t *out) {
     else if (!strcmp(token[3],"STATUS")) out->operation=NET_STATUS;
     else if (!strcmp(token[3],"DISABLE")) out->operation=NET_DISABLE;
     else if (!strcmp(token[3],"CALIBRATE")) out->operation=NET_CALIBRATE;
+    else if (!strcmp(token[3],"ARM")) out->operation=NET_ARM;
     else if (!strcmp(token[3],"ZERO")) out->operation=NET_ZERO;
     else if (!strcmp(token[3],"MOTION")) out->operation=NET_MOTION;
     else if (!strcmp(token[3],"DIAG")) out->operation=NET_DIAG;

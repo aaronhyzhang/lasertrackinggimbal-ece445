@@ -26,6 +26,13 @@
 #ifndef CONTROL_CONTINUOUS_ABSOLUTE
 #define CONTROL_CONTINUOUS_ABSOLUTE 1
 #endif
+/* Explicit ARM command for the dual Ethernet supervisor; physical S1 remains. */
+#ifndef CONTROL_ETHERNET_ARM_ENABLED
+#define CONTROL_ETHERNET_ARM_ENABLED 1
+#endif
+#if CONTROL_ETHERNET_ARM_ENABLED != 0 && CONTROL_ETHERNET_ARM_ENABLED != 1
+#error Invalid Ethernet arm option
+#endif
 #define CONTROL_TRACKING_VELOCITY_FF 1.0f
 #define CONTROL_TRACKING_FILTER_MS 10.0f
 #define CONTROL_TRACKING_VELOCITY_MAX_AGE_MS 100u

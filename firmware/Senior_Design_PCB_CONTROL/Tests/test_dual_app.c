@@ -50,7 +50,50 @@ void network_poll(void) {}
 const char *network_status(void) { return "TEST"; }
 
 static void tick(void){us+=1000;dual_foreground_ms=HAL_GetTick();app_control_tick();}
+static void ready_axes(void) {
+    us=1000;arm=stop=false;app_init();
+    for(unsigned i=0;i<2;i++) {
+        position_control_t *s=&dual[i].servo;s->state=SERVO_READY;s->commutation_calibrated=s->zero_set=true;
+        s->unwrap_started=true;s->raw_turns=.5f;s->previous_raw=2048;s->previous_encoder_us=us;
+        s->zero_turns=.5f+(i?1:-1)*(170.0f/360);s->position_deg=s->trajectory_deg=170;
+    }
+    app_select_axis(0);
+}
+static void remote_arm_tests(void) {
+    ready_axes();assert(!app_arm(SOURCE_ETHERNET)); /* No target. */
+    assert(app_position(SOURCE_ETHERNET,170000));
+    assert(!app_arm(SOURCE_ANALOG));
+    dual[0].servo.zero_set=false;assert(!app_arm(SOURCE_ETHERNET));dual[0].servo.zero_set=true;
+    dual[0].servo.commutation_calibrated=false;assert(!app_arm(SOURCE_ETHERNET));dual[0].servo.commutation_calibrated=true;
+    stop=true;assert(!app_arm(SOURCE_ETHERNET));stop=false;
+    dual[1].servo.state=SERVO_FAULT;assert(!app_arm(SOURCE_ETHERNET));dual[1].servo.state=SERVO_READY;
+    dual[1].calibrate=true;assert(!app_arm(SOURCE_ETHERNET));dual[1].calibrate=false;
+    dual[0].command_ms=us/1000-501u;assert(!app_arm(SOURCE_ETHERNET));
+    assert(app_position(SOURCE_ETHERNET,170000));
+    assert(app_arm(SOURCE_ETHERNET));tick();assert(dual[0].servo.state==SERVO_WAKE_RUN);
+    assert(dual[1].servo.state==SERVO_READY && !dual[0].arm_pending);
+    assert(!app_arm(SOURCE_ETHERNET)); /* Not a READY rearm. */
+    app_stop();tick();assert(!dual[0].arm_pending && !dual[0].valid);
+    ready_axes();assert(app_position(SOURCE_ETHERNET,170000));assert(app_arm(SOURCE_ETHERNET));
+    stop=true;tick();stop=false;tick();assert(dual[0].servo.state==SERVO_READY && !dual[0].valid);
+    ready_axes();assert(app_position(SOURCE_ETHERNET,170000));assert(app_arm(SOURCE_ETHERNET));
+    dual[0].command_ms=us/1000-501u;tick();assert(dual[0].servo.state==SERVO_READY && !dual[0].arm_pending);
+    ready_axes();assert(app_position(SOURCE_ETHERNET,170000));assert(app_arm(SOURCE_ETHERNET));
+    for(unsigned j=0;j<400;j++) {
+        if(j%100==0){app_select_axis(0);assert(app_heartbeat(SOURCE_ETHERNET));}
+        tick();
+    }
+    assert(dual[0].servo.state==SERVO_RUNNING && dual[1].servo.state==SERVO_READY && !arm);
+    app_stop();tick();assert(!pwm);
+    puts("PASS axis-scoped Ethernet ARM, calibration/zero/fresh-target guards, STOP priority and no deferred rearm");
+}
 int main(void){
+#if CONTROL_ETHERNET_ARM_ENABLED
+    remote_arm_tests();
+#else
+    (void)remote_arm_tests;
+    ready_axes();assert(app_position(SOURCE_ETHERNET,170000));assert(!app_arm(SOURCE_ETHERNET));
+#endif
     us=1000;app_init();
     assert(dual[0].servo.config.velocity_ki==18.795f && dual[1].servo.config.velocity_ki==42.3f);
     for(unsigned i=0;i<2;i++) {
